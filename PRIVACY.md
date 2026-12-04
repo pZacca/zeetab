@@ -15,7 +15,9 @@ data.
   (`t3.gstatic.com`) — also while you add or edit it, to preview the icon.
   The request contains only that shortcut's domain — never the full URL,
   and never who you are (the referrer is suppressed). If you upload a
-  custom icon instead, it is stored locally and no request is made.
+  custom icon instead, it is stored locally and new tabs make no request
+  for it (the editor still previews the automatic icon while you add or
+  edit it).
 - **Optional, per shortcut: the site's own icon.** When adding or editing
   a shortcut you can pick "site" as its icon. zeetab then loads that
   site's `/favicon.ico` directly from the site itself — the same site the
