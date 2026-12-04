@@ -164,7 +164,7 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
     reader.readAsDataURL(file);
   }
 
-  function chosenIcon(): IconSource | string {
+  function chosenIcon(pageUrl: string): IconSource | string {
     if (iconMode === "upload") {
       return uploadDataUrl
         ? { kind: "upload", dataUrl: uploadDataUrl }
@@ -176,7 +176,13 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
         : "chrome has no cached icon for this url";
     }
     if (iconMode === "site") {
-      return site === "missing"
+      // Keeping a Shortcut's existing site icon isn't a new choice: a
+      // failed preview (offline, site down) must not block other edits.
+      // New tabs already fall back to the initial when it doesn't load.
+      const keepsExisting =
+        editing?.icon.kind === "site" &&
+        siteFaviconUrl(pageUrl) === siteFaviconUrl(editing.url);
+      return site === "missing" && !keepsExisting
         ? "this site has no /favicon.ico — pick another icon"
         : { kind: "site" };
     }
@@ -189,7 +195,7 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
       setError(normalized.reason);
       return;
     }
-    const icon = chosenIcon();
+    const icon = chosenIcon(normalized.url);
     if (typeof icon === "string") {
       setError(icon);
       return;
