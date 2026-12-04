@@ -6,6 +6,7 @@ function isIconSource(value: unknown): value is IconSource {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   if (v.kind === "auto") return true;
+  if (v.kind === "site") return true;
   if (v.kind === "upload") return typeof v.dataUrl === "string";
   return false;
 }

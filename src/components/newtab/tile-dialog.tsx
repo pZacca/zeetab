@@ -1,14 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Download, LoaderCircle, Upload } from "lucide-react";
 import { toast } from "sonner";
 import type { IconSource, Shortcut } from "@/lib/newtab/types";
 import {
   UPLOAD_MAX_BYTES,
   ALLOWED_UPLOAD_MIME,
 } from "@/lib/newtab/types";
-import { normalizeUrl, hostnameOf } from "@/lib/newtab/url-normalize";
+import { normalizeUrl } from "@/lib/newtab/url-normalize";
+import { suggestLabel } from "@/lib/newtab/suggest-label";
+import { siteFaviconUrl } from "@/lib/newtab/favicon";
+import { snapshotLocalFavicon } from "@/lib/newtab/favicon-local";
+import { cn } from "@/lib/utils";
 import { useNewtab } from "./newtab-provider";
+import { Favicon } from "./favicon";
 import {
   Dialog,
   DialogContent,
@@ -27,8 +33,39 @@ type Props = {
   onClose: () => void;
 };
 
+/** What the icon picker offers. "cache" is saved as an `upload` — a frozen
+ * copy of Chrome's cached icon (docs/adr/0004). */
+type IconChoice = "auto" | "site" | "cache" | "upload";
+
+/** Availability of a picker option that has to be looked up. */
+type Lookup = "unavailable" | "idle" | "loading" | "ready" | "missing";
+
+const PREVIEW_SIZE = 40;
+
+const SITE_HINT: Record<Lookup, string> = {
+  unavailable: "needs a url",
+  idle: "fetch from site",
+  loading: "fetching…",
+  ready: "favicon.ico",
+  missing: "not found",
+};
+
+const CACHE_HINT: Record<Lookup, string> = {
+  unavailable: "needs a url",
+  idle: "",
+  loading: "checking…",
+  ready: "cached icon",
+  missing: "not cached",
+};
+
+function initialChoice(icon: IconSource | undefined): IconChoice {
+  if (icon?.kind === "upload") return "upload";
+  if (icon?.kind === "site") return "site";
+  return "auto";
+}
+
 export function TileDialog({ sectionId, editingId, onClose }: Props) {
-  const { state, actions } = useNewtab();
+  const { state, actions, localFavicons } = useNewtab();
   const editing: Shortcut | undefined = editingId
     ? state.config.sections
         .flatMap((s) => s.shortcuts)
@@ -37,18 +74,76 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
 
   const [url, setUrl] = useState(editing?.url ?? "");
   const [label, setLabel] = useState(editing?.label ?? "");
-  const [iconMode, setIconMode] = useState<"auto" | "upload">(
-    editing?.icon.kind === "upload" ? "upload" : "auto"
+  const [iconMode, setIconMode] = useState<IconChoice>(
+    initialChoice(editing?.icon)
   );
   const [uploadDataUrl, setUploadDataUrl] = useState<string | undefined>(
     editing?.icon.kind === "upload" ? editing.icon.dataUrl : undefined
   );
   const [error, setError] = useState<string | undefined>();
 
+  // The URL the icon previews show. Committed on blur, never per
+  // keystroke: the automatic preview asks the favicon service and the site
+  // preview asks the site, and neither should see half-typed hostnames.
+  const [previewUrl, setPreviewUrl] = useState<string | undefined>(
+    editing?.url
+  );
+
+  // Site icon: a site is contacted only on request — clicking the option
+  // for that site, or it being the site an edited Shortcut already uses
+  // (every new tab fetches that icon anyway). Having "site" selected
+  // doesn't extend to a different site typed in afterwards.
+  const [siteRequestedFor, setSiteRequestedFor] = useState<string>();
+  const [siteResult, setSiteResult] = useState<{ src: string; ok: boolean }>();
+  const siteSrc = previewUrl ? siteFaviconUrl(previewUrl) : undefined;
+  const existingSiteSrc =
+    editing?.icon.kind === "site" ? siteFaviconUrl(editing.url) : undefined;
+  const siteWanted =
+    siteSrc !== undefined &&
+    (siteRequestedFor === siteSrc || siteSrc === existingSiteSrc);
+  let site: Lookup = "ready";
+  if (siteSrc === undefined) site = "unavailable";
+  else if (!siteWanted) site = "idle";
+  else if (siteResult?.src !== siteSrc) site = "loading";
+  else if (!siteResult.ok) site = "missing";
+
+  // Chrome cache: local-only lookup, so it runs as soon as there's a URL.
+  const cacheOn = localFavicons.supported && localFavicons.enabled;
+  const [cacheResult, setCacheResult] = useState<{
+    url: string;
+    dataUrl: string | undefined;
+  }>();
+  useEffect(() => {
+    if (!cacheOn || !previewUrl) return;
+    let cancelled = false;
+    snapshotLocalFavicon(previewUrl).then((result) => {
+      if (cancelled) return;
+      setCacheResult({
+        url: previewUrl,
+        dataUrl: result.kind === "hit" ? result.dataUrl : undefined,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheOn, previewUrl]);
+  let cache: Lookup = "ready";
+  if (!previewUrl) cache = "unavailable";
+  else if (cacheResult?.url !== previewUrl) cache = "loading";
+  else if (!cacheResult.dataUrl) cache = "missing";
+  const cacheDataUrl = cache === "ready" ? cacheResult?.dataUrl : undefined;
+
+  function selectIcon(choice: IconChoice) {
+    setIconMode(choice);
+    setError(undefined);
+  }
+
   function onUrlBlur() {
+    const normalized = normalizeUrl(url);
+    setPreviewUrl(normalized.ok ? normalized.url : undefined);
     if (!label && url) {
-      const h = hostnameOf(url);
-      if (h) setLabel(h);
+      const suggested = suggestLabel(url);
+      if (suggested) setLabel(suggested);
     }
   }
 
@@ -72,20 +167,42 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
     reader.readAsDataURL(file);
   }
 
+  function chosenIcon(pageUrl: string): IconSource | string {
+    if (iconMode === "upload") {
+      return uploadDataUrl
+        ? { kind: "upload", dataUrl: uploadDataUrl }
+        : "upload an image or pick another icon";
+    }
+    if (iconMode === "cache") {
+      return cacheDataUrl
+        ? { kind: "upload", dataUrl: cacheDataUrl }
+        : "chrome has no cached icon for this url";
+    }
+    if (iconMode === "site") {
+      // Keeping a Shortcut's existing site icon isn't a new choice: a
+      // failed preview (offline, site down) must not block other edits.
+      // New tabs already fall back to the initial when it doesn't load.
+      const keepsExisting =
+        existingSiteSrc !== undefined &&
+        siteFaviconUrl(pageUrl) === existingSiteSrc;
+      return site === "missing" && !keepsExisting
+        ? "this site has no /favicon.ico — pick another icon"
+        : { kind: "site" };
+    }
+    return { kind: "auto" };
+  }
+
   function submit() {
     const normalized = normalizeUrl(url);
     if (!normalized.ok) {
       setError(normalized.reason);
       return;
     }
-    if (iconMode === "upload" && !uploadDataUrl) {
-      setError("upload an image or switch to automatic");
+    const icon = chosenIcon(normalized.url);
+    if (typeof icon === "string") {
+      setError(icon);
       return;
     }
-    const icon: IconSource =
-      iconMode === "upload" && uploadDataUrl
-        ? { kind: "upload", dataUrl: uploadDataUrl }
-        : { kind: "auto" };
 
     if (editing) {
       actions.updateShortcut(editing.id, {
@@ -112,7 +229,7 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
             {editing ? "edit shortcut" : "new shortcut"}
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-500">
-            url is required; label defaults to hostname.
+            url is required; label is guessed from it.
           </DialogDescription>
         </DialogHeader>
 
@@ -156,46 +273,112 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
             <legend className="mb-1 font-ibm-plex-mono text-[11px] uppercase tracking-wider text-zinc-500">
               icon
             </legend>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setIconMode("auto")}
-                className={`flex-1 rounded-md border px-3 py-2 text-left text-sm transition ${
-                  iconMode === "auto"
-                    ? "border-primary/60 bg-primary/10 text-primary"
-                    : "border-border/60 bg-zinc-900/50 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                }`}
+            <div
+              className={cn(
+                "grid gap-2",
+                cacheOn ? "grid-cols-4" : "grid-cols-3"
+              )}
+            >
+              <IconOption
+                title="automatic"
+                hint="default"
+                selected={iconMode === "auto"}
+                onSelect={() => selectIcon("auto")}
               >
-                automatic
-                <span className="ml-1 text-[11px] opacity-70">(favicon)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIconMode("upload")}
-                className={`flex-1 rounded-md border px-3 py-2 text-left text-sm transition ${
-                  iconMode === "upload"
-                    ? "border-primary/60 bg-primary/10 text-primary"
-                    : "border-border/60 bg-zinc-900/50 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                }`}
-              >
-                upload
-                <span className="ml-1 text-[11px] opacity-70">(image)</span>
-              </button>
-            </div>
+                {previewUrl ? (
+                  <Favicon
+                    icon={{ kind: "auto" }}
+                    url={previewUrl}
+                    label={label}
+                    size={PREVIEW_SIZE}
+                  />
+                ) : (
+                  <EmptyPreview />
+                )}
+              </IconOption>
 
-            {iconMode === "upload" && (
-              <div className="mt-1 flex items-center gap-3 rounded-md border border-border/40 bg-zinc-900/30 p-2">
+              <IconOption
+                title="site"
+                hint={SITE_HINT[site]}
+                selected={iconMode === "site"}
+                disabled={site === "unavailable" || site === "missing"}
+                onSelect={() => {
+                  if (siteSrc) setSiteRequestedFor(siteSrc);
+                  selectIcon("site");
+                }}
+              >
+                {siteWanted && siteSrc && (
+                  // Mounted only once requested: this is the request to
+                  // the site. Hidden until it proves to be an image.
+                  <img
+                    key={siteSrc}
+                    src={siteSrc}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className={cn(
+                      "size-10 rounded-md bg-zinc-800 object-cover",
+                      site !== "ready" && "hidden"
+                    )}
+                    onLoad={() => setSiteResult({ src: siteSrc, ok: true })}
+                    onError={() => setSiteResult({ src: siteSrc, ok: false })}
+                  />
+                )}
+                {site !== "ready" && (
+                  <EmptyPreview>
+                    {site === "idle" && <Download className="size-4" />}
+                    {site === "loading" && (
+                      <LoaderCircle className="size-4 animate-spin" />
+                    )}
+                  </EmptyPreview>
+                )}
+              </IconOption>
+
+              {cacheOn && (
+                <IconOption
+                  title="chrome"
+                  hint={CACHE_HINT[cache]}
+                  selected={iconMode === "cache"}
+                  disabled={cache !== "ready"}
+                  onSelect={() => selectIcon("cache")}
+                >
+                  {cacheDataUrl ? (
+                    <img
+                      src={cacheDataUrl}
+                      alt=""
+                      className="size-10 rounded-md bg-zinc-800 object-cover"
+                    />
+                  ) : (
+                    <EmptyPreview>
+                      {cache === "loading" && (
+                        <LoaderCircle className="size-4 animate-spin" />
+                      )}
+                    </EmptyPreview>
+                  )}
+                </IconOption>
+              )}
+
+              <IconOption
+                title="upload"
+                hint="image"
+                selected={iconMode === "upload"}
+                onSelect={() => selectIcon("upload")}
+              >
                 {uploadDataUrl ? (
                   <img
                     src={uploadDataUrl}
                     alt=""
-                    className="size-12 shrink-0 rounded-md object-cover"
+                    className="size-10 rounded-md object-cover"
                   />
                 ) : (
-                  <div className="grid size-12 shrink-0 place-items-center rounded-md border border-dashed border-border/60 text-[10px] text-zinc-600">
-                    none
-                  </div>
+                  <EmptyPreview>
+                    <Upload className="size-4" />
+                  </EmptyPreview>
                 )}
+              </IconOption>
+            </div>
+
+            {iconMode === "upload" && (
+              <div className="mt-1 flex items-center gap-3 rounded-md border border-border/40 bg-zinc-900/30 p-2">
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <Input
                     type="file"
@@ -247,5 +430,50 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function IconOption({
+  title,
+  hint,
+  selected,
+  disabled = false,
+  onSelect,
+  children,
+}: {
+  title: string;
+  hint: string;
+  selected: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={disabled}
+      aria-pressed={selected}
+      className={cn(
+        "flex min-w-0 flex-col items-center gap-1.5 rounded-md border p-2 text-center transition disabled:pointer-events-none disabled:opacity-50",
+        selected
+          ? "border-primary/60 bg-primary/10 text-primary"
+          : "border-border/60 bg-zinc-900/50 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+      )}
+    >
+      <span className="grid size-10 place-items-center">{children}</span>
+      <span className="text-xs leading-none">{title}</span>
+      <span className="w-full truncate text-[10px] leading-none opacity-70">
+        {hint || " "}
+      </span>
+    </button>
+  );
+}
+
+function EmptyPreview({ children }: { children?: ReactNode }) {
+  return (
+    <span className="grid size-10 place-items-center rounded-md border border-dashed border-border/60 text-zinc-600">
+      {children}
+    </span>
   );
 }

@@ -7,9 +7,9 @@
 //
 // The demo seeds demo/public/zeetab-sample-config.json on first visit, and
 // every Playwright context starts with empty localStorage, so the captures
-// are deterministic apart from favicon lookups (icons.duckduckgo.com). If
-// the network is down the letter-tile fallbacks render instead — check the
-// images before uploading.
+// are deterministic apart from favicon lookups (Google's favicon service,
+// t3.gstatic.com). If the network is down the letter-tile fallbacks render
+// instead — check the images before uploading.
 
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -85,9 +85,28 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForSelector('[role="menu"]', { state: "detached" });
 
-  // 4 — the "new shortcut" dialog.
+  // 4 — the "new shortcut" dialog, filled in: leaving the url field
+  // suggests the label and loads the automatic icon preview.
   await page.click('button[aria-label="Add shortcut"]');
   await page.waitForSelector('[role="dialog"]');
+  await page.fill("#newtab-url", "https://www.reddit.com");
+  await page.keyboard.press("Tab");
+  await page
+    .waitForFunction(
+      () => {
+        // Hidden (opacity-0) until it's verified as a real icon.
+        const img = document.querySelector('[role="dialog"] img');
+        return (
+          img instanceof HTMLImageElement &&
+          img.complete &&
+          img.naturalWidth > 0 &&
+          img.classList.contains("opacity-100")
+        );
+      },
+      undefined,
+      { timeout: FAVICON_TIMEOUT_MS }
+    )
+    .catch(() => console.warn("warning: the dialog's icon preview never loaded"));
   await shot("04-new-shortcut.png");
 } finally {
   await browser.close();

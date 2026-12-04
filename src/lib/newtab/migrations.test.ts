@@ -37,6 +37,36 @@ describe("migrate", () => {
     expect(migrate(cfg)).toEqual(cfg);
   });
 
+  it("accepts site icons within v1 (additive, no version bump)", () => {
+    const cfg = emptyConfig();
+    cfg.sections[0].shortcuts.push({
+      id: "s",
+      url: "http://localhost:3000/",
+      label: "dev",
+      icon: { kind: "site" },
+    });
+    expect(cfg.version).toBe(1);
+    expect(migrate(cfg)).toEqual(cfg);
+  });
+
+  it("rejects an unknown icon kind", () => {
+    const bad = {
+      version: 1,
+      sections: [
+        {
+          id: "default",
+          // eslint-disable-next-line unicorn/no-null
+          name: null,
+          collapsed: false,
+          shortcuts: [
+            { id: "x", url: "https://x.com/", label: "x", icon: { kind: "gif" } },
+          ],
+        },
+      ],
+    };
+    expect(migrate(bad)).toEqual(emptyConfig());
+  });
+
   it("rejects upload icon missing dataUrl", () => {
     const bad = {
       version: 1,

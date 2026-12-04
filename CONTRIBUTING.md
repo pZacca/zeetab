@@ -17,7 +17,10 @@ conventions.
   [issues](https://github.com/pZacca/zeetab/issues).
   [ROADMAP.md](./ROADMAP.md) tracks process and infrastructure work only.
 - **Privacy is a feature:** changes that add network calls, telemetry, or
-  remote code will not be merged. See [PRIVACY.md](./PRIVACY.md).
+  remote code will not be merged. See [PRIVACY.md](./PRIVACY.md). The
+  only network calls are favicon lookups: the favicon service, and — only
+  for Shortcuts where the user explicitly picked it — the site's own
+  `/favicon.ico` ([ADR 0004](./docs/adr/0004-per-shortcut-icon-choice.md)).
 
 ## Before opening a PR
 
