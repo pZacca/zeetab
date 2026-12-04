@@ -14,8 +14,10 @@ same blurry logo.
 Chrome (MV3) exposes the browser's own favicon cache to extensions via
 `chrome-extension://<id>/_favicon/?pageUrl=…&size=…`, gated behind the
 `"favicon"` permission — a zero-network source, but Chrome-only (Firefox
-has no equivalent: Bugzilla 1315616) and only populated for sites the
-profile has visited.
+has no equivalent: Bugzilla 1315616) and only populated for pages the
+profile has visited. Lookups match the exact visited page URL — another
+path on the same host, or http vs https, is a miss; there is no fallback
+to the host (verified in Chromium). Responses carry no Content-Type.
 
 ## Decision
 
