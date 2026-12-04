@@ -17,14 +17,28 @@ export default defineConfig({
     name: "zeetab",
     description: "A minimal new tab with shortcut sections.",
     homepage_url: "https://github.com/pZacca/zeetab",
+    ...(browser === "chrome"
+      ? {
+          // Opt-in local favicon cache (settings → preferences). Optional
+          // on purpose: a *required* "favicon" permission would show a new
+          // warning on update ("Read the icons of the websites you visit")
+          // and could disable the extension for existing users until they
+          // accept it. See docs/adr/0003.
+          optional_permissions: ["favicon"],
+        }
+      : {}),
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {
             gecko: {
               id: "zeetab@zacca.dev",
-              // Firefox built-in data consent: zeetab collects nothing.
+              // Firefox built-in data consent. Favicon lookups send each
+              // Shortcut's domain to the favicon service, which is data
+              // transmission under Mozilla's definition — "browsingActivity"
+              // is the closest category (specific URLs/domains). zeetab
+              // still has no server and collects nothing itself.
               // https://mzl.la/firefox-builtin-data-consent
-              data_collection_permissions: { required: ["none"] },
+              data_collection_permissions: { required: ["browsingActivity"] },
             },
           },
         }
