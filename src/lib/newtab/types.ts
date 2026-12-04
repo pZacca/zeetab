@@ -2,6 +2,9 @@
 
 export type IconSource =
   | { kind: "auto" }
+  /** The site's own /favicon.ico, fetched from the Shortcut's origin.
+   * Added within v1 (additive — see docs/adr/0004). */
+  | { kind: "site" }
   | { kind: "upload"; dataUrl: string };
 
 export type Shortcut = {

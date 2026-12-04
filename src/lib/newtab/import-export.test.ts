@@ -47,6 +47,20 @@ describe("parseImport", () => {
     expect(result).toEqual({ ok: true, config: cfg });
   });
 
+  it("accepts a v1 config with site icons, in full and Section imports", () => {
+    const cfg = emptyConfig();
+    cfg.sections[0].shortcuts.push({
+      id: "s",
+      url: "http://localhost:3000/",
+      label: "dev",
+      icon: { kind: "site" },
+    });
+    expect(parseImport(JSON.stringify(cfg))).toEqual({ ok: true, config: cfg });
+    expect(
+      parseSectionImport(serializeSectionExport(cfg.sections[0]))
+    ).toEqual({ ok: true, section: cfg.sections[0] });
+  });
+
   it("rejects non-JSON strings", () => {
     const result = parseImport("not json");
     expect(result.ok).toBe(false);
