@@ -7,7 +7,8 @@ import {
   UPLOAD_MAX_BYTES,
   ALLOWED_UPLOAD_MIME,
 } from "@/lib/newtab/types";
-import { normalizeUrl, hostnameOf } from "@/lib/newtab/url-normalize";
+import { normalizeUrl } from "@/lib/newtab/url-normalize";
+import { suggestLabel } from "@/lib/newtab/suggest-label";
 import { useNewtab } from "./newtab-provider";
 import {
   Dialog,
@@ -47,8 +48,8 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
 
   function onUrlBlur() {
     if (!label && url) {
-      const h = hostnameOf(url);
-      if (h) setLabel(h);
+      const suggested = suggestLabel(url);
+      if (suggested) setLabel(suggested);
     }
   }
 
@@ -112,7 +113,7 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
             {editing ? "edit shortcut" : "new shortcut"}
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-500">
-            url is required; label defaults to hostname.
+            url is required; label is guessed from it.
           </DialogDescription>
         </DialogHeader>
 
