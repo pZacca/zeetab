@@ -62,6 +62,8 @@ export function Favicon({ icon, url, label, size = 64 }: Props) {
         style={{ width: size, height: size }}
       >
         <img
+          // A new element per src guarantees a fresh load event.
+          key={auto.src}
           src={auto.src}
           alt=""
           width={size}
@@ -170,76 +172,77 @@ type AutoFavicon =
   | { stage: "local"; objectUrl: string; onMiss: () => void }
   | { stage: "initial" };
 
-type Stage = "remote" | "verified" | "probing" | "local" | "initial";
-
 function useAutoFavicon(
   url: string | undefined,
   localEnabled: boolean
 ): AutoFavicon {
-  // Toggling the local cache restarts the chain, so tiles that settled on
-  // the initial get their second chance without a reload.
-  const key = `${localEnabled}:${url ?? ""}`;
-  const [state, setState] = useState<{
-    key?: string;
-    stage: Stage;
-    objectUrl?: string;
-  }>({ stage: "remote" });
-  const stage: Stage = state.key === key ? state.stage : "remote";
+  const src = url === undefined ? undefined : remoteFaviconUrl(url);
 
-  const probing = stage === "probing";
+  // Remote outcome, keyed by the remote URL itself. Independent of the
+  // local toggle on purpose: resetting it would hide an <img> that has
+  // already loaded and will never fire onLoad again (same element, same
+  // src). Keying by src (not page URL) covers page URLs that share an
+  // origin — same src, no new load event to wait for.
+  const [remote, setRemote] = useState<{ src: string; ok: boolean }>();
+  let remoteState: "pending" | "ok" | "miss" = "miss";
+  if (src && remote?.src !== src) remoteState = "pending";
+  else if (src && remote?.ok) remoteState = "ok";
+
+  // Local fallback: only after a remote miss, only when opted in. Turning
+  // the toggle on re-probes, so tiles that settled on the initial get a
+  // second chance without a reload.
+  const wantLocal = remoteState === "miss" && localEnabled && !!url;
+  const [local, setLocal] = useState<{
+    url: string;
+    objectUrl: string | undefined;
+  }>();
   useEffect(() => {
-    if (!probing || !url) return;
+    if (!wantLocal || !url) return;
     let cancelled = false;
     loadLocalFavicon(url).then((result) => {
       if (cancelled) {
         if (result.kind === "hit") URL.revokeObjectURL(result.objectUrl);
         return;
       }
-      setState(
-        result.kind === "hit"
-          ? { key, stage: "local", objectUrl: result.objectUrl }
-          : { key, stage: "initial" }
-      );
+      setLocal({
+        url,
+        objectUrl: result.kind === "hit" ? result.objectUrl : undefined,
+      });
     });
     return () => {
       cancelled = true;
     };
-  }, [probing, url, key]);
+  }, [wantLocal, url]);
 
   // Object URLs live exactly as long as the state that holds them.
-  const objectUrl = state.objectUrl;
+  const objectUrl = local?.objectUrl;
   useEffect(() => {
     if (!objectUrl) return;
     return () => URL.revokeObjectURL(objectUrl);
   }, [objectUrl]);
 
   if (url === undefined) return { stage: "initial" };
-
-  const remoteMiss = () =>
-    setState({ key, stage: localEnabled ? "probing" : "initial" });
-
-  if (stage === "remote" || stage === "verified") {
-    const src = remoteFaviconUrl(url);
-    // Not an http(s) URL: the local cache can't answer either.
-    if (!src) return { stage: "initial" };
+  if (src && remoteState !== "miss") {
     return {
       stage: "remote",
       src,
-      verified: stage === "verified",
-      onLoad: (naturalWidth, naturalHeight) => {
-        if (isRemotePlaceholder(naturalWidth, naturalHeight)) remoteMiss();
-        else setState({ key, stage: "verified" });
-      },
-      onMiss: remoteMiss,
+      verified: remoteState === "ok",
+      onLoad: (naturalWidth, naturalHeight) =>
+        setRemote({
+          src,
+          ok: !isRemotePlaceholder(naturalWidth, naturalHeight),
+        }),
+      onMiss: () => setRemote({ src, ok: false }),
     };
   }
-  if (stage === "local" && state.objectUrl) {
+  if (!localEnabled) return { stage: "initial" };
+  if (local?.url !== url) return { stage: "probing" };
+  if (local.objectUrl) {
     return {
       stage: "local",
-      objectUrl: state.objectUrl,
-      onMiss: () => setState({ key, stage: "initial" }),
+      objectUrl: local.objectUrl,
+      onMiss: () => setLocal({ url, objectUrl: undefined }),
     };
   }
-  if (stage === "probing") return { stage: "probing" };
   return { stage: "initial" };
 }
