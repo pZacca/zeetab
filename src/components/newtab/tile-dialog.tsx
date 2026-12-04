@@ -89,15 +89,18 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
     editing?.url
   );
 
-  // Site icon: the site is contacted only on request — clicking the
-  // option, or the option already being selected (editing a Shortcut that
-  // uses it, whose icon every new tab fetches anyway).
+  // Site icon: a site is contacted only on request — clicking the option
+  // for that site, or it being the site an edited Shortcut already uses
+  // (every new tab fetches that icon anyway). Having "site" selected
+  // doesn't extend to a different site typed in afterwards.
   const [siteRequestedFor, setSiteRequestedFor] = useState<string>();
   const [siteResult, setSiteResult] = useState<{ src: string; ok: boolean }>();
   const siteSrc = previewUrl ? siteFaviconUrl(previewUrl) : undefined;
+  const existingSiteSrc =
+    editing?.icon.kind === "site" ? siteFaviconUrl(editing.url) : undefined;
   const siteWanted =
     siteSrc !== undefined &&
-    (iconMode === "site" || siteRequestedFor === siteSrc);
+    (siteRequestedFor === siteSrc || siteSrc === existingSiteSrc);
   let site: Lookup = "ready";
   if (siteSrc === undefined) site = "unavailable";
   else if (!siteWanted) site = "idle";
@@ -180,8 +183,8 @@ export function TileDialog({ sectionId, editingId, onClose }: Props) {
       // failed preview (offline, site down) must not block other edits.
       // New tabs already fall back to the initial when it doesn't load.
       const keepsExisting =
-        editing?.icon.kind === "site" &&
-        siteFaviconUrl(pageUrl) === siteFaviconUrl(editing.url);
+        existingSiteSrc !== undefined &&
+        siteFaviconUrl(pageUrl) === existingSiteSrc;
       return site === "missing" && !keepsExisting
         ? "this site has no /favicon.ico — pick another icon"
         : { kind: "site" };
