@@ -23,6 +23,7 @@ import {
 import { moveShortcut as moveShortcutInConfig } from "@/lib/newtab/shortcut-move";
 import {
   hasLocalFaviconPermission,
+  onLocalFaviconPermissionChange,
   removeLocalFaviconPermission,
   requestLocalFaviconPermission,
   supportsLocalFavicons,
@@ -129,8 +130,11 @@ export function NewtabProvider({ children }: { children: ReactNode }) {
     hasLocalFaviconPermission().then((granted) => {
       if (!cancelled) setLocalFaviconsEnabled(granted);
     });
+    // Other tabs share the permission but not this state.
+    const unsubscribe = onLocalFaviconPermissionChange(setLocalFaviconsEnabled);
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [localFaviconsSupported]);
 

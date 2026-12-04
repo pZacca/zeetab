@@ -23,9 +23,18 @@ type PermissionsApi = {
   remove: (p: { permissions: string[] }) => Promise<boolean>;
 };
 
+type PermissionsChange = { permissions?: string[] };
+
+type PermissionsEvent = {
+  addListener: (listener: (change: PermissionsChange) => void) => void;
+  removeListener: (listener: (change: PermissionsChange) => void) => void;
+};
+
 type ChromeLike = {
   runtime?: { getURL?: (path: string) => string };
-  permissions?: Partial<PermissionsApi>;
+  permissions?: Partial<
+    PermissionsApi & { onAdded: PermissionsEvent; onRemoved: PermissionsEvent }
+  >;
 };
 
 function chromeGlobal(): ChromeLike | undefined {
@@ -86,6 +95,34 @@ export async function removeLocalFaviconPermission(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Calls `listener` with the new grant state whenever the "favicon"
+ * permission is granted or removed from outside this page — another tab's
+ * settings toggle, for one. Returns the unsubscribe function.
+ */
+export function onLocalFaviconPermissionChange(
+  listener: (granted: boolean) => void
+): () => void {
+  const permissions = supportsLocalFavicons()
+    ? chromeGlobal()?.permissions
+    : undefined;
+  const { onAdded, onRemoved } = permissions ?? {};
+  if (!onAdded || !onRemoved) return () => {};
+
+  const added = (change: PermissionsChange) => {
+    if (change.permissions?.includes(FAVICON_PERMISSION)) listener(true);
+  };
+  const removed = (change: PermissionsChange) => {
+    if (change.permissions?.includes(FAVICON_PERMISSION)) listener(false);
+  };
+  onAdded.addListener(added);
+  onRemoved.addListener(removed);
+  return () => {
+    onAdded.removeListener(added);
+    onRemoved.removeListener(removed);
+  };
 }
 
 export type LocalFaviconResult =
