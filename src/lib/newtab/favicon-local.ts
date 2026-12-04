@@ -9,6 +9,7 @@
 // URL construction it relies on lives in favicon.ts.
 
 import { FAVICON_SIZE, localFaviconUrl } from "./favicon";
+import { UPLOAD_MAX_BYTES } from "./types";
 
 const FAVICON_PERMISSION = "favicon";
 
@@ -104,6 +105,59 @@ export async function loadLocalFavicon(
   pageUrl: string,
   size: number = FAVICON_SIZE
 ): Promise<LocalFaviconResult> {
+  const result = await probeLocalFavicon(pageUrl, size);
+  if (result.kind !== "hit") return result;
+  return { kind: "hit", objectUrl: URL.createObjectURL(result.blob) };
+}
+
+export type LocalFaviconSnapshot =
+  | { kind: "hit"; dataUrl: string }
+  | { kind: "miss" }
+  /** Endpoint unusable, or the icon breaks the upload limits. */
+  | { kind: "error" };
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+/**
+ * The cached icon as a data URL, to be stored as an `upload` Icon Source
+ * (docs/adr/0004): a frozen copy that needs no permission or network to
+ * render, and survives Export into Firefox or the Demo. Held to the upload
+ * size limit.
+ *
+ * `_favicon` responses carry no Content-Type — the blob's type is "" — so
+ * the type can't be checked the way an upload's is. The endpoint encodes
+ * PNG; the bytes' signature is checked instead of trusting that, and the
+ * data URL is labeled `image/png` here.
+ */
+export async function snapshotLocalFavicon(
+  pageUrl: string,
+  size: number = FAVICON_SIZE
+): Promise<LocalFaviconSnapshot> {
+  const result = await probeLocalFavicon(pageUrl, size);
+  if (result.kind !== "hit") return result;
+  const { bytes } = result;
+  if (
+    bytes.length > UPLOAD_MAX_BYTES ||
+    !PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)
+  )
+    return { kind: "error" };
+  try {
+    const png = new Blob([bytes], { type: "image/png" });
+    return { kind: "hit", dataUrl: await blobToDataUrl(png) };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+type ProbeResult =
+  | { kind: "hit"; blob: Blob; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "miss" }
+  | { kind: "error" };
+
+async function probeLocalFavicon(
+  pageUrl: string,
+  size: number
+): Promise<ProbeResult> {
   try {
     const base = chromeGlobal()?.runtime?.getURL?.("/_favicon/");
     if (!base) return { kind: "error" };
@@ -117,10 +171,22 @@ export async function loadLocalFavicon(
 
     const sentinel = await sentinelBytes(base, size);
     if (sentinel && bytesEqual(bytes, sentinel)) return { kind: "miss" };
-    return { kind: "hit", objectUrl: URL.createObjectURL(blob) };
+    return { kind: "hit", blob, bytes };
   } catch {
     return { kind: "error" };
   }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("unexpected FileReader result"));
+    });
+    reader.addEventListener("error", () => reject(reader.error));
+    reader.readAsDataURL(blob);
+  });
 }
 
 const sentinelCache = new Map<string, Promise<Uint8Array | undefined>>();
