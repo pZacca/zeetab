@@ -23,8 +23,10 @@ whether moving a Shortcut between Sections asks for confirmation). Not part
 of the Config: it never travels via Import / Export.
 
 ### Icon Source
-Where a Shortcut's icon comes from: either **auto** (resolved from the
-shortcut's domain) or **upload** (an image the user provided).
+Where a Shortcut's icon comes from: **auto** (resolved from the shortcut's
+domain), **site** (the site's own favicon, fetched from the site itself),
+or **upload** (an image stored with the Shortcut — a file the user
+provided, or an icon captured from the browser).
 
 ### Extension
 The distributable browser package (Chrome / Firefox) that replaces the

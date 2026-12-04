@@ -29,8 +29,10 @@ Artifacts (run `npm run zip && npm run zip:firefox`):
   via the settings toggle.
 - Remote requests: favicon images are loaded from `t3.gstatic.com`
   (Google's favicon service) for the domains of shortcuts the user added —
-  domain only, no path/query, no referrer. No other network traffic; no
-  analytics.
+  domain only, no path/query, no referrer. For shortcuts where the user
+  explicitly picked the "site" icon, `/favicon.ico` is loaded from that
+  site itself (the shortcut's own origin, no referrer). No other network
+  traffic; no analytics.
 - Data collection: zeetab itself collects nothing (CWS "privacy practices"
   form: no data collected). AMO questionnaire / manifest
   `data_collection_permissions`: **browsingActivity** (required) — shortcut
