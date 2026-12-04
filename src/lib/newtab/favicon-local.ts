@@ -218,15 +218,19 @@ async function probeOne(pageUrl: string, size: number): Promise<ProbeResult> {
     const url = localFaviconUrl(pageUrl, base, size);
     if (!url) return { kind: "error" };
 
+    // Chrome's globe follows the color scheme, so the candidate and the
+    // sentinel must both be fetched under the one read here.
+    const dark = prefersDarkScheme();
     const response = await fetch(url);
     if (!response.ok) return { kind: "error" };
     const blob = await response.blob();
     const bytes = new Uint8Array(await blob.arrayBuffer());
 
-    // Without the placeholder to compare against, a real icon can't be told
-    // from Chrome's globe — and a snapshot would store that globe for good.
-    const sentinel = await sentinelBytes(base, size);
-    if (!sentinel) return { kind: "error" };
+    // Without a placeholder to compare against — none fetched, or the scheme
+    // changed meanwhile — a real icon can't be told from Chrome's globe, and
+    // a snapshot would store that globe for good.
+    const sentinel = await sentinelBytes(base, size, dark);
+    if (!sentinel || prefersDarkScheme() !== dark) return { kind: "error" };
     if (bytesEqual(bytes, sentinel)) return { kind: "miss" };
     return { kind: "hit", blob, bytes };
   } catch {
@@ -246,20 +250,26 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+function prefersDarkScheme(): boolean {
+  return (
+    globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
+  );
+}
+
 const sentinelCache = new Map<string, Promise<Uint8Array | undefined>>();
 
 function sentinelBytes(
   base: string,
-  size: number
+  size: number,
+  dark: boolean
 ): Promise<Uint8Array | undefined> {
-  const dark =
-    globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   const key = `${size}:${dark ? "dark" : "light"}`;
   let pending = sentinelCache.get(key);
   if (!pending) {
     pending = fetchSentinel(base, size).then((bytes) => {
-      // Don't cache a failed probe — retry on the next tile.
-      if (!bytes) sentinelCache.delete(key);
+      // Don't cache a failed probe, or one the scheme changed under (its
+      // bytes may be the other scheme's globe) — retry on the next tile.
+      if (!bytes || prefersDarkScheme() !== dark) sentinelCache.delete(key);
       return bytes;
     });
     sentinelCache.set(key, pending);
