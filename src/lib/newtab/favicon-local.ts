@@ -8,7 +8,11 @@
 // Not unit-tested: everything in this file talks to browser APIs. The pure
 // URL construction it relies on lives in favicon.ts.
 
-import { FAVICON_SIZE, localFaviconUrl } from "./favicon";
+import {
+  LOCAL_FAVICON_SIZE,
+  localFaviconCandidates,
+  localFaviconUrl,
+} from "./favicon";
 import { UPLOAD_MAX_BYTES } from "./types";
 
 const FAVICON_PERMISSION = "favicon";
@@ -103,7 +107,7 @@ export type LocalFaviconResult =
  */
 export async function loadLocalFavicon(
   pageUrl: string,
-  size: number = FAVICON_SIZE
+  size: number = LOCAL_FAVICON_SIZE
 ): Promise<LocalFaviconResult> {
   const result = await probeLocalFavicon(pageUrl, size);
   if (result.kind !== "hit") return result;
@@ -131,7 +135,7 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
  */
 export async function snapshotLocalFavicon(
   pageUrl: string,
-  size: number = FAVICON_SIZE
+  size: number = LOCAL_FAVICON_SIZE
 ): Promise<LocalFaviconSnapshot> {
   const result = await probeLocalFavicon(pageUrl, size);
   if (result.kind !== "hit") return result;
@@ -154,10 +158,23 @@ type ProbeResult =
   | { kind: "miss" }
   | { kind: "error" };
 
+/** First hit across localFaviconCandidates (cache matches are exact-URL
+ * only). A miss if any candidate cleanly missed; an error only if the
+ * endpoint failed for all of them. */
 async function probeLocalFavicon(
   pageUrl: string,
   size: number
 ): Promise<ProbeResult> {
+  let missed = false;
+  for (const candidate of localFaviconCandidates(pageUrl)) {
+    const result = await probeOne(candidate, size);
+    if (result.kind === "hit") return result;
+    if (result.kind === "miss") missed = true;
+  }
+  return missed ? { kind: "miss" } : { kind: "error" };
+}
+
+async function probeOne(pageUrl: string, size: number): Promise<ProbeResult> {
   try {
     const base = chromeGlobal()?.runtime?.getURL?.("/_favicon/");
     if (!base) return { kind: "error" };

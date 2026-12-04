@@ -2,10 +2,17 @@
 // the local source (Chrome's favicon cache, favicon-local.ts) and the remote
 // service happens in the Favicon component; see docs/adr/0003.
 
-/** Raster size requested from favicon sources. Tiles render at up to 64 CSS
- * px, so 128 keeps them sharp on 2× displays. (Chrome's `_favicon` endpoint
- * treats `size` as raw pixels — no scale-factor machinery.) */
+/** Raster size requested from the remote service. Tiles render at up to 64
+ * CSS px, so 128 keeps them sharp on 2× displays. */
 export const FAVICON_SIZE = 128;
+
+/** Raster size requested from Chrome's local cache. Chrome stores favicons
+ * at 16 and 32 px only (16 dip at 1×/2×), even when the site offers more;
+ * asking `_favicon` for a larger `size` returns a nearest-neighbour upscale
+ * of the 32 px bitmap — visibly blocky (measured in Chromium). Asking for
+ * 32 gets the stored bitmap and leaves the upscale to the browser's smooth
+ * scaling, as with the remote service's 32 px icons. */
+export const LOCAL_FAVICON_SIZE = 32;
 
 /**
  * Remote favicon lookup via Google's faviconV2 endpoint. Unlike DuckDuckGo's
@@ -80,7 +87,7 @@ export function isRemotePlaceholder(
 export function localFaviconUrl(
   pageUrl: string,
   base: string,
-  size: number = FAVICON_SIZE
+  size: number = LOCAL_FAVICON_SIZE
 ): string | undefined {
   if (!httpOriginOf(pageUrl)) return undefined;
   try {
@@ -91,6 +98,58 @@ export function localFaviconUrl(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Page URLs to try, in order, against Chrome's local favicon cache. The
+ * cache only matches the exact page URL that was visited, and a Shortcut
+ * often isn't the exact page the user lands on — so after the URL itself
+ * (and without its #fragment) come the site's root, the root under the
+ * other scheme, and the root with/without "www." — the usual redirects.
+ * Every candidate is a local lookup; nothing here touches the network.
+ *
+ * The scheme isn't flipped when the URL has an explicit port (http and
+ * https don't share one), and "www." is only added to two-label hosts
+ * ("example.com", not "calendar.google.com", IPs, or "localhost").
+ */
+export function localFaviconCandidates(pageUrl: string): string[] {
+  let parsed: URL;
+  try {
+    parsed = new URL(pageUrl);
+  } catch {
+    return [];
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return [];
+  if (!parsed.hostname) return [];
+
+  const candidates: string[] = [];
+  const add = (candidate: string) => {
+    if (!candidates.includes(candidate)) candidates.push(candidate);
+  };
+  add(parsed.href);
+  if (parsed.hash) {
+    const withoutHash = new URL(parsed.href);
+    withoutHash.hash = "";
+    add(withoutHash.href);
+  }
+
+  const port = parsed.port ? `:${parsed.port}` : "";
+  const otherScheme = parsed.protocol === "https:" ? "http:" : "https:";
+  const schemes = port ? [parsed.protocol] : [parsed.protocol, otherScheme];
+  const twin = wwwTwin(parsed.hostname);
+  const hosts = twin ? [parsed.hostname, twin] : [parsed.hostname];
+  for (const host of hosts) {
+    for (const scheme of schemes) add(`${scheme}//${host}${port}/`);
+  }
+  return candidates;
+}
+
+function wwwTwin(hostname: string): string | undefined {
+  if (hostname.startsWith("www.")) return hostname.slice(4);
+  const labels = hostname.split(".");
+  if (labels.length !== 2 || labels.every((label) => /^\d+$/.test(label)))
+    return undefined;
+  return `www.${hostname}`;
 }
 
 /** scheme + hostname of an http(s) URL, or undefined. Imported Configs are

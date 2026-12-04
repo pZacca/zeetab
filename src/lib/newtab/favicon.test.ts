@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   FAVICON_SIZE,
+  LOCAL_FAVICON_SIZE,
   remoteFaviconUrl,
   isRemotePlaceholder,
   siteFaviconUrl,
   localFaviconUrl,
+  localFaviconCandidates,
   hashToColor,
   initialOf,
 } from "./favicon";
@@ -68,6 +70,64 @@ describe("siteFaviconUrl", () => {
   });
 });
 
+describe("localFaviconCandidates", () => {
+  it("tries the URL, then the root under both schemes and the www twin", () => {
+    expect(localFaviconCandidates("https://example.com/")).toEqual([
+      "https://example.com/",
+      "http://example.com/",
+      "https://www.example.com/",
+      "http://www.example.com/",
+    ]);
+  });
+
+  it("tries a deep URL as-is and without its fragment before the roots", () => {
+    expect(localFaviconCandidates("https://example.com/feed?x=1#top")).toEqual(
+      [
+        "https://example.com/feed?x=1#top",
+        "https://example.com/feed?x=1",
+        "https://example.com/",
+        "http://example.com/",
+        "https://www.example.com/",
+        "http://www.example.com/",
+      ]
+    );
+  });
+
+  it("strips www. for the twin", () => {
+    expect(localFaviconCandidates("http://www.example.com/a")).toEqual([
+      "http://www.example.com/a",
+      "http://www.example.com/",
+      "https://www.example.com/",
+      "http://example.com/",
+      "https://example.com/",
+    ]);
+  });
+
+  it("keeps an explicit port and doesn't flip the scheme", () => {
+    expect(localFaviconCandidates("http://localhost:3000/app")).toEqual([
+      "http://localhost:3000/app",
+      "http://localhost:3000/",
+    ]);
+  });
+
+  it("adds no www twin to subdomains or IPs", () => {
+    expect(localFaviconCandidates("https://calendar.google.com/r")).toEqual([
+      "https://calendar.google.com/r",
+      "https://calendar.google.com/",
+      "http://calendar.google.com/",
+    ]);
+    expect(localFaviconCandidates("http://127.0.0.1:4800/")).toEqual([
+      "http://127.0.0.1:4800/",
+    ]);
+  });
+
+  it("returns nothing for invalid or non-http input", () => {
+    expect(localFaviconCandidates("not a url")).toEqual([]);
+    expect(localFaviconCandidates("")).toEqual([]);
+    expect(localFaviconCandidates("file:///etc/passwd")).toEqual([]);
+  });
+});
+
 describe("isRemotePlaceholder", () => {
   it("flags gstatic's 16×16 'unknown host' globe", () => {
     expect(isRemotePlaceholder(16, 16)).toBe(true);
@@ -101,7 +161,10 @@ describe("localFaviconUrl", () => {
     expect(url.searchParams.get("pageUrl")).toBe(
       "https://github.com/foo?tab=repos"
     );
-    expect(url.searchParams.get("size")).toBe(String(FAVICON_SIZE));
+    // 32, not the remote 128: Chrome stores at most 32 px and block-upscales
+    // anything larger.
+    expect(url.searchParams.get("size")).toBe(String(LOCAL_FAVICON_SIZE));
+    expect(LOCAL_FAVICON_SIZE).toBe(32);
   });
 
   it("accepts an explicit size", () => {

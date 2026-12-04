@@ -18,6 +18,11 @@ has no equivalent: Bugzilla 1315616) and only populated for pages the
 profile has visited. Lookups match the exact visited page URL — another
 path on the same host, or http vs https, is a miss; there is no fallback
 to the host (verified in Chromium). Responses carry no Content-Type.
+Chrome stores favicons at 16 and 32 px only, even when a site offers
+larger ones; a larger `size` request returns a nearest-neighbour (blocky)
+upscale, so lookups ask for 32 and let the browser scale smoothly. A site
+whose own favicon is 16 px (Google Classroom, for one) stays low-res from
+this source.
 
 ## Decision
 
@@ -45,7 +50,13 @@ colored-initial tile:
    extension for existing users until accepted. `_favicon` never 404s —
    unknown pages get a globe placeholder — so a cache miss is detected by
    byte-comparing against a sentinel response for a random `.invalid` host
-   (the globe varies by size and theme; nothing is persisted).
+   (the globe varies by size and theme; nothing is persisted). Because
+   matches are exact-URL only, a lookup walks `localFaviconCandidates`:
+   the Shortcut's URL, then the site root under both schemes and with or
+   without `www.` — the usual redirects — stopping at the first hit. All
+   local; a Shortcut whose pages were visited only under other paths still
+   misses (the cache can't be enumerated without the `history`
+   permission).
 
 Remote first, local second — not the reverse. The first version of this
 decision was local-first (zero network when the cache answers), but
@@ -69,5 +80,8 @@ localStorage entry, nothing in Import/Export.
   accurately. Firefox prompts for consent on the next update.
 - The demo and Firefox behave exactly as before, minus the DDG-specific
   low-quality results: remote icon, else the colored initial.
-- Turning the local cache on or off restarts each tile's resolution, so
-  tiles that settled on the initial get a second chance without a reload.
+- Turning the local cache on re-probes tiles whose remote lookup missed,
+  so tiles that settled on the initial get a second chance without a
+  reload. Tiles showing a remote icon are left alone: the remote result is
+  keyed by its own URL, independent of the toggle — resetting it would
+  hide an already-loaded `<img>` whose load event never fires again.
