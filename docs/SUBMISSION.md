@@ -21,12 +21,22 @@ Artifacts (run `npm run zip && npm run zip:firefox`):
 
 ## Privacy declarations
 
-- Permissions requested: **none** (only `chrome_url_overrides.newtab`).
-- Remote requests: favicon images are loaded from
-  `icons.duckduckgo.com` for the domains of shortcuts the user added.
-  No other network traffic; no analytics; no data leaves the browser.
-- Data collection: none. State the same in CWS "privacy practices" form and
-  AMO's data-collection questionnaire.
+- Permissions requested: `chrome_url_overrides.newtab`, plus (Chrome only)
+  **optional** `favicon` — the opt-in "use chrome's local favicon cache"
+  setting. CWS justification: *"Optional setting that fills in icons for
+  shortcuts the remote favicon service doesn't know, reading them from
+  Chrome's local favicon cache."* It is never requested at install; only
+  via the settings toggle.
+- Remote requests: favicon images are loaded from `t3.gstatic.com`
+  (Google's favicon service) for the domains of shortcuts the user added —
+  domain only, no path/query, no referrer. No other network traffic; no
+  analytics.
+- Data collection: zeetab itself collects nothing (CWS "privacy practices"
+  form: no data collected). AMO questionnaire / manifest
+  `data_collection_permissions`: **browsingActivity** (required) — shortcut
+  domains are transmitted to the favicon service, which is "data
+  transmission" under Mozilla's definition. Firefox shows this as a consent
+  prompt on install/update.
 
 ## Per-release checklist
 
@@ -42,7 +52,9 @@ Both listings are live (CWS `okigemonkljchelokiilmfhdapecckel`, AMO
       stores don't read this file.
 - [ ] Privacy declarations unchanged (no new permissions, no new network
       calls) — re-confirm the CWS privacy form and AMO questionnaire only if
-      they were.
+      they were. (They DID change in the release that introduced the
+      gstatic favicon service + optional `favicon` permission: re-do both
+      forms for that one.)
 
 ## AMO source-code notes (reviewer instructions)
 
