@@ -1,0 +1,165 @@
+// Adapter for Chrome's local favicon cache endpoint
+// (`chrome-extension://<id>/_favicon/`, MV3 + the optional "favicon"
+// permission). This is the only favicon source that never touches the
+// network. Firefox has no extension-accessible equivalent (Bugzilla
+// 1315616) and the web demo has no `chrome.runtime`, so every guard here
+// fails closed and callers fall back to the colored-initial tile.
+//
+// Not unit-tested: everything in this file talks to browser APIs. The pure
+// URL construction it relies on lives in favicon.ts.
+
+import { FAVICON_SIZE, localFaviconUrl } from "./favicon";
+
+const FAVICON_PERMISSION = "favicon";
+
+type PermissionsApi = {
+  contains: (p: { permissions: string[] }) => Promise<boolean>;
+  request: (p: { permissions: string[] }) => Promise<boolean>;
+  remove: (p: { permissions: string[] }) => Promise<boolean>;
+};
+
+type ChromeLike = {
+  runtime?: { getURL?: (path: string) => string };
+  permissions?: Partial<PermissionsApi>;
+};
+
+function chromeGlobal(): ChromeLike | undefined {
+  return (globalThis as { chrome?: ChromeLike }).chrome;
+}
+
+/**
+ * True only on a page that can possibly use `_favicon/`: an actual
+ * `chrome-extension:` document with the full permissions API. Ordinary web
+ * pages can expose a partial `window.chrome`, and Firefox pages are
+ * `moz-extension:` — both fail here.
+ */
+export function supportsLocalFavicons(): boolean {
+  if (globalThis.location?.protocol !== "chrome-extension:") return false;
+  const c = chromeGlobal();
+  return (
+    typeof c?.runtime?.getURL === "function" &&
+    typeof c?.permissions?.contains === "function" &&
+    typeof c?.permissions?.request === "function" &&
+    typeof c?.permissions?.remove === "function"
+  );
+}
+
+export async function hasLocalFaviconPermission(): Promise<boolean> {
+  try {
+    if (!supportsLocalFavicons()) return false;
+    return (
+      (await chromeGlobal()?.permissions?.contains?.({
+        permissions: [FAVICON_PERMISSION],
+      })) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Must be called from a user-gesture handler (Chrome requirement). */
+export async function requestLocalFaviconPermission(): Promise<boolean> {
+  try {
+    if (!supportsLocalFavicons()) return false;
+    return (
+      (await chromeGlobal()?.permissions?.request?.({
+        permissions: [FAVICON_PERMISSION],
+      })) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function removeLocalFaviconPermission(): Promise<boolean> {
+  try {
+    return (
+      (await chromeGlobal()?.permissions?.remove?.({
+        permissions: [FAVICON_PERMISSION],
+      })) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type LocalFaviconResult =
+  /** Cached icon found — caller owns (and must revoke) the object URL. */
+  | { kind: "hit"; objectUrl: string }
+  /** Never-visited site: Chrome served its default globe placeholder. */
+  | { kind: "miss" }
+  /** Endpoint unusable (no permission, fetch blocked, bad URL). */
+  | { kind: "error" };
+
+/**
+ * Probe Chrome's favicon cache for a page. `_favicon/` never 404s — for
+ * unknown pages it returns a bundled globe placeholder — so a "miss" is
+ * detected by byte-comparing against a sentinel response for a host that
+ * cannot exist (reserved `.invalid` TLD). The globe asset varies by size and
+ * browser theme, so the sentinel is fetched per (size, color-scheme) and
+ * kept in memory only: Chrome may learn a real icon the moment the user
+ * visits the site, and nothing here should remember otherwise.
+ */
+export async function loadLocalFavicon(
+  pageUrl: string,
+  size: number = FAVICON_SIZE
+): Promise<LocalFaviconResult> {
+  try {
+    const base = chromeGlobal()?.runtime?.getURL?.("/_favicon/");
+    if (!base) return { kind: "error" };
+    const url = localFaviconUrl(pageUrl, base, size);
+    if (!url) return { kind: "error" };
+
+    const response = await fetch(url);
+    if (!response.ok) return { kind: "error" };
+    const blob = await response.blob();
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+
+    const sentinel = await sentinelBytes(base, size);
+    if (sentinel && bytesEqual(bytes, sentinel)) return { kind: "miss" };
+    return { kind: "hit", objectUrl: URL.createObjectURL(blob) };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+const sentinelCache = new Map<string, Promise<Uint8Array | undefined>>();
+
+function sentinelBytes(
+  base: string,
+  size: number
+): Promise<Uint8Array | undefined> {
+  const dark =
+    globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  const key = `${size}:${dark ? "dark" : "light"}`;
+  let pending = sentinelCache.get(key);
+  if (!pending) {
+    pending = fetchSentinel(base, size).then((bytes) => {
+      // Don't cache a failed probe — retry on the next tile.
+      if (!bytes) sentinelCache.delete(key);
+      return bytes;
+    });
+    sentinelCache.set(key, pending);
+  }
+  return pending;
+}
+
+async function fetchSentinel(
+  base: string,
+  size: number
+): Promise<Uint8Array | undefined> {
+  try {
+    const unknowable = `https://zeetab-${Math.random().toString(36).slice(2)}.invalid/`;
+    const url = localFaviconUrl(unknowable, base, size);
+    if (!url) return undefined;
+    const response = await fetch(url);
+    if (!response.ok) return undefined;
+    return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return undefined;
+  }
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}

@@ -1,7 +1,86 @@
-export function resolveFaviconUrl(url: string): string | undefined {
+// Favicon URL builders — pure, environment-free. The runtime choice between
+// the local source (Chrome's favicon cache, favicon-local.ts) and the remote
+// service happens in the Favicon component; see docs/adr/0003.
+
+/** Raster size requested from favicon sources. Tiles render at up to 64 CSS
+ * px, so 128 keeps them sharp on 2× displays. (Chrome's `_favicon` endpoint
+ * treats `size` as raw pixels — no scale-factor machinery.) */
+export const FAVICON_SIZE = 128;
+
+/**
+ * Remote favicon lookup via Google's faviconV2 endpoint. Unlike DuckDuckGo's
+ * ip3 (used before), it returns distinct per-subdomain icons
+ * (calendar.google.com ≠ mail.google.com) at up to 128×128.
+ *
+ * Only the Shortcut's scheme + hostname are sent — never path or query.
+ * Unknown hosts don't trigger `<img onError>`: see isRemotePlaceholder.
+ */
+export function remoteFaviconUrl(url: string): string | undefined {
+  const origin = httpOriginOf(url);
+  if (!origin) return undefined;
+  const service = new URL("https://t3.gstatic.com/faviconV2");
+  service.searchParams.set("client", "SOCIAL");
+  service.searchParams.set("type", "FAVICON");
+  service.searchParams.set("fallback_opts", "TYPE,SIZE,URL");
+  service.searchParams.set("url", origin);
+  service.searchParams.set("size", String(FAVICON_SIZE));
+  return service.toString();
+}
+
+/** Largest edge, in px, of the remote service's "no icon" placeholder. */
+export const REMOTE_PLACEHOLDER_MAX_PX = 16;
+
+/**
+ * Whether a loaded remote favicon is the service's placeholder rather than
+ * a real icon. For unknown hosts gstatic answers HTTP 404 *with* a 16×16
+ * globe PNG body, and browsers render it — `onError` never fires. The
+ * status is invisible to page script too (cross-origin without CORS;
+ * Resource Timing reports 0), so the image's size is the only signal: real
+ * icons arrive at 18/32/128…, the globe at 16. A genuine 16 px icon is
+ * misread as a miss — acceptable, it would be a 4× upscale on a 64 px tile.
+ * 0×0 (nothing decoded) also counts as a miss.
+ */
+export function isRemotePlaceholder(
+  naturalWidth: number,
+  naturalHeight: number
+): boolean {
+  return (
+    naturalWidth <= REMOTE_PLACEHOLDER_MAX_PX &&
+    naturalHeight <= REMOTE_PLACEHOLDER_MAX_PX
+  );
+}
+
+/**
+ * URL into Chrome's local favicon cache. `base` is
+ * `chrome.runtime.getURL("/_favicon/")`. The full page URL is passed (unlike
+ * the remote builder) so Chrome can match a page-level cache entry before
+ * falling back to the host icon — it never leaves the browser.
+ */
+export function localFaviconUrl(
+  pageUrl: string,
+  base: string,
+  size: number = FAVICON_SIZE
+): string | undefined {
+  if (!httpOriginOf(pageUrl)) return undefined;
+  try {
+    const endpoint = new URL(base);
+    endpoint.searchParams.set("pageUrl", pageUrl);
+    endpoint.searchParams.set("size", String(size));
+    return endpoint.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** scheme + hostname of an http(s) URL, or undefined. Imported Configs are
+ * only structurally validated, so URL strings here can be arbitrary. */
+function httpOriginOf(url: string): string | undefined {
   try {
     const parsed = new URL(url);
-    return `https://icons.duckduckgo.com/ip3/${parsed.hostname}.ico`;
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      return undefined;
+    if (!parsed.hostname) return undefined;
+    return `${parsed.protocol}//${parsed.hostname}`;
   } catch {
     return undefined;
   }

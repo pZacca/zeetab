@@ -22,6 +22,12 @@ import {
 } from "@/lib/newtab/import-export";
 import { moveShortcut as moveShortcutInConfig } from "@/lib/newtab/shortcut-move";
 import {
+  hasLocalFaviconPermission,
+  removeLocalFaviconPermission,
+  requestLocalFaviconPermission,
+  supportsLocalFavicons,
+} from "@/lib/newtab/favicon-local";
+import {
   readPreferences,
   setConfirmCrossSectionMove as setConfirmCrossSectionMoveInStorage,
   setShowDefaultSection as setShowDefaultSectionInStorage,
@@ -63,6 +69,10 @@ export type Actions = {
 
   setConfirmCrossSectionMove: (value: boolean) => void;
   setShowDefaultSection: (value: boolean) => void;
+  /** Toggle Chrome's local favicon cache. Turning it on prompts for the
+   * optional "favicon" permission, so it must be called from a
+   * user-gesture handler; the state settles to what Chrome granted. */
+  setLocalFavicons: (value: boolean) => void;
 };
 
 export type Meta = {
@@ -75,6 +85,10 @@ type ContextValue = {
   state: { config: Config; preferences: Preferences };
   actions: Actions;
   meta: Meta;
+  /** Chrome-only, device-local (the granted permission IS the stored
+   * state — nothing in localStorage, nothing in Import/Export).
+   * `supported` is false on Firefox and the web demo. */
+  localFavicons: { supported: boolean; enabled: boolean };
 };
 
 // eslint-disable-next-line unicorn/no-null
@@ -103,6 +117,22 @@ export function NewtabProvider({ children }: { children: ReactNode }) {
   // through and updates local state so the modal and settings sheet render
   // the same value.
   const [preferences, setPreferences] = useState<Preferences>(readPreferences);
+
+  // Source of truth is chrome.permissions itself; this state only mirrors
+  // it for rendering. Async on purpose: contains() is a Promise API.
+  const [localFaviconsSupported] = useState(supportsLocalFavicons);
+  const [localFaviconsEnabled, setLocalFaviconsEnabled] = useState(false);
+
+  useEffect(() => {
+    if (!localFaviconsSupported) return;
+    let cancelled = false;
+    hasLocalFaviconPermission().then((granted) => {
+      if (!cancelled) setLocalFaviconsEnabled(granted);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [localFaviconsSupported]);
 
   useEffect(() => attachStorageSync(store), [store]);
 
@@ -247,6 +277,17 @@ export function NewtabProvider({ children }: { children: ReactNode }) {
 
       setShowDefaultSection: (value) =>
         setPreferences(setShowDefaultSectionInStorage(value)),
+
+      setLocalFavicons: (value) => {
+        // request() must run inside the user gesture that flipped the
+        // toggle — no awaits before it.
+        const settle = value
+          ? requestLocalFaviconPermission()
+          : removeLocalFaviconPermission().then((removed) => !removed);
+        settle
+          .then(setLocalFaviconsEnabled)
+          .catch(() => setLocalFaviconsEnabled(false));
+      },
     }),
     [applyWrite, config]
   );
@@ -256,8 +297,20 @@ export function NewtabProvider({ children }: { children: ReactNode }) {
       state: { config, preferences },
       actions,
       meta: { version: 1, storageUnavailable, quotaExceeded },
+      localFavicons: {
+        supported: localFaviconsSupported,
+        enabled: localFaviconsEnabled,
+      },
     }),
-    [config, preferences, actions, storageUnavailable, quotaExceeded]
+    [
+      config,
+      preferences,
+      actions,
+      storageUnavailable,
+      quotaExceeded,
+      localFaviconsSupported,
+      localFaviconsEnabled,
+    ]
   );
 
   return (

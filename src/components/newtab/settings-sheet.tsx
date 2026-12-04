@@ -59,7 +59,7 @@ type Props = {
 };
 
 export function SettingsSheet({ open, onOpenChange }: Props) {
-  const { state, actions } = useNewtab();
+  const { state, actions, localFavicons } = useNewtab();
   const [newSectionName, setNewSectionName] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
   // Deleting a Section deletes its Shortcuts with it, so the row's trash
@@ -368,6 +368,23 @@ export function SettingsSheet({ open, onOpenChange }: Props) {
               />
               show the default section
             </label>
+            {localFavicons.supported && (
+              <div className="grid gap-1">
+                <label className="flex items-center gap-2 font-ibm-plex-mono text-xs text-zinc-400">
+                  <Checkbox
+                    checked={localFavicons.enabled}
+                    onCheckedChange={(checked) =>
+                      actions.setLocalFavicons(checked === true)
+                    }
+                  />
+                  use chrome&apos;s local favicon cache
+                </label>
+                <p className="pl-6 font-ibm-plex-mono text-[10px] text-zinc-600">
+                  fills in icons the favicon service doesn&apos;t have, from
+                  your browser; asks for the &quot;read icons&quot; permission
+                </p>
+              </div>
+            )}
           </section>
         </div>
 
