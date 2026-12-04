@@ -13,6 +13,11 @@ export default defineConfig({
   vite: () => ({
     plugins: [tailwindcss()],
   }),
+  zip: {
+    // The AMO sources zip takes every file not excluded here, gitignored or
+    // not: keep the demo build and local agent tooling out of it.
+    excludeSources: ["dist-demo/**", "skills-lock.json"],
+  },
   manifest: ({ browser }) => ({
     name: "zeetab",
     description: "A minimal new tab with shortcut sections.",
