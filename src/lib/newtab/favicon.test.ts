@@ -3,6 +3,7 @@ import {
   FAVICON_SIZE,
   remoteFaviconUrl,
   isRemotePlaceholder,
+  siteFaviconUrl,
   localFaviconUrl,
   hashToColor,
   initialOf,
@@ -40,6 +41,33 @@ describe("remoteFaviconUrl", () => {
   });
 });
 
+describe("siteFaviconUrl", () => {
+  it("points at /favicon.ico on the shortcut's own origin", () => {
+    expect(siteFaviconUrl("https://github.com/foo?tab=1#x")).toBe(
+      "https://github.com/favicon.ico"
+    );
+  });
+
+  it("keeps the port and the scheme — local dev servers are a main case", () => {
+    expect(siteFaviconUrl("http://localhost:3000/app")).toBe(
+      "http://localhost:3000/favicon.ico"
+    );
+  });
+
+  it("drops credentials", () => {
+    expect(siteFaviconUrl("https://user:pw@example.com/x")).toBe(
+      "https://example.com/favicon.ico"
+    );
+  });
+
+  it("returns undefined for invalid or non-http input", () => {
+    expect(siteFaviconUrl("not a url")).toBeUndefined();
+    expect(siteFaviconUrl("")).toBeUndefined();
+    expect(siteFaviconUrl("file:///etc/passwd")).toBeUndefined();
+    expect(siteFaviconUrl("javascript:alert(1)")).toBeUndefined();
+  });
+});
+
 describe("isRemotePlaceholder", () => {
   it("flags gstatic's 16×16 'unknown host' globe", () => {
     expect(isRemotePlaceholder(16, 16)).toBe(true);
@@ -69,7 +97,7 @@ describe("localFaviconUrl", () => {
     const url = new URL(raw!);
     expect(url.protocol).toBe("chrome-extension:");
     expect(url.pathname).toBe("/_favicon/");
-    // Full URL on purpose: Chrome matches page-level cache entries first.
+    // Full URL on purpose: Chrome matches the exact visited page URL.
     expect(url.searchParams.get("pageUrl")).toBe(
       "https://github.com/foo?tab=repos"
     );

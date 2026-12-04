@@ -27,6 +27,26 @@ export function remoteFaviconUrl(url: string): string | undefined {
   return service.toString();
 }
 
+/**
+ * The site's own `/favicon.ico` — the "site" Icon Source, picked per
+ * Shortcut by the user (docs/adr/0004). The request goes to the Shortcut's
+ * own origin, never a third party; the port is kept because local dev
+ * servers are a prime use case. Only the conventional path is tried:
+ * finding `<link rel="icon">` would mean reading the page's HTML, which
+ * needs host permissions for every site.
+ */
+export function siteFaviconUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      return undefined;
+    if (!parsed.hostname) return undefined;
+    return `${parsed.origin}/favicon.ico`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Largest edge, in px, of the remote service's "no icon" placeholder. */
 export const REMOTE_PLACEHOLDER_MAX_PX = 16;
 
@@ -52,9 +72,10 @@ export function isRemotePlaceholder(
 
 /**
  * URL into Chrome's local favicon cache. `base` is
- * `chrome.runtime.getURL("/_favicon/")`. The full page URL is passed (unlike
- * the remote builder) so Chrome can match a page-level cache entry before
- * falling back to the host icon — it never leaves the browser.
+ * `chrome.runtime.getURL("/_favicon/")`. The full page URL is passed
+ * (unlike the remote builder) — it never leaves the browser, and Chrome
+ * only matches the exact page URL that was visited: another path on the
+ * same host, or the other scheme, is a miss (no fallback to the host).
  */
 export function localFaviconUrl(
   pageUrl: string,
