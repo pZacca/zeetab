@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { IconSource } from "@/lib/newtab/types";
 import {
   remoteFaviconUrl,
+  siteFaviconUrl,
   isRemotePlaceholder,
   hashToColor,
   initialOf,
@@ -46,6 +47,10 @@ export function Favicon({ icon, url, label, size = 64 }: Props) {
         draggable={false}
       />
     );
+  }
+
+  if (icon.kind === "site") {
+    return <SiteFavicon url={url} label={label} size={size} />;
   }
 
   if (auto.stage === "remote") {
@@ -103,6 +108,38 @@ export function Favicon({ icon, url, label, size = 64 }: Props) {
     );
   }
 
+  return <InitialTile url={url} label={label} size={size} />;
+}
+
+type TileProps = { url: string; label: string; size: number };
+
+// The user picked the site's own /favicon.ico (docs/adr/0004). No
+// placeholder check: a tiny icon is still the site's real one, and the
+// user saw it in the dialog before choosing it. Unreachable, or not an
+// image (an SPA answering every path with HTML) → the initial.
+function SiteFavicon({ url, label, size }: TileProps) {
+  const [erroredUrl, setErroredUrl] = useState<string | undefined>();
+  const src = siteFaviconUrl(url);
+  if (!src || erroredUrl === url) {
+    return <InitialTile url={url} label={label} size={size} />;
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className="rounded-lg bg-zinc-800 object-cover"
+      style={{ width: size, height: size }}
+      draggable={false}
+      onError={() => setErroredUrl(url)}
+    />
+  );
+}
+
+function InitialTile({ url, label, size }: TileProps) {
   const host = hostnameOf(url);
   return (
     <div
