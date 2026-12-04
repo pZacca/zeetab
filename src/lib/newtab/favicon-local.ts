@@ -223,8 +223,11 @@ async function probeOne(pageUrl: string, size: number): Promise<ProbeResult> {
     const blob = await response.blob();
     const bytes = new Uint8Array(await blob.arrayBuffer());
 
+    // Without the placeholder to compare against, a real icon can't be told
+    // from Chrome's globe — and a snapshot would store that globe for good.
     const sentinel = await sentinelBytes(base, size);
-    if (sentinel && bytesEqual(bytes, sentinel)) return { kind: "miss" };
+    if (!sentinel) return { kind: "error" };
+    if (bytesEqual(bytes, sentinel)) return { kind: "miss" };
     return { kind: "hit", blob, bytes };
   } catch {
     return { kind: "error" };
